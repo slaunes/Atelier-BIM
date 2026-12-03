@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="fr" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="description" content="Visionneuse locale pour inspecter les propriétés BIM, enregistrer les projets et exporter les modèles 3D.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+  <title>Atelier BIM</title>
+  <script>
+    (() => {
+      const settings = document.documentElement.dataset;
+      const loopback = location.protocol === 'http:' && location.hostname === '127.0.0.1';
+      let preference;
+      try {
+        // The Mac launcher allocates a new port each time. The appearance cookie belongs to the host.
+        if (loopback) preference = /(?:^|;\s*)atelier_bim_theme=(light|dark)(?:;|$)/.exec(document.cookie)?.[1];
+        preference ??= localStorage.getItem('atelier-bim.theme');
+      } catch {}
+      if (preference === 'light' || preference === 'dark') settings.themePreference = preference;
+      settings.theme = settings.themePreference ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    })();
+  </script>
+  <!-- APP_STYLE -->
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <a class="skip-link" href="#workspace">Aller à l’espace de travail</a>
+      <div class="brand">
+        <span class="brand-symbol" data-icon="layers"></span>
+        <span><strong>Atelier<span class="brand-bim"> BIM</span></strong><small>Conversion de modèles 3D</small></span>
+      </div>
+      <div class="header-actions">
+        <button class="icon-button theme-toggle" id="theme-toggle" type="button" aria-label="Thème sombre" aria-pressed="false">
+          <span id="theme-icon" data-icon="sun"></span><span id="theme-label">Clair</span>
+        </button>
+        <button class="icon-button help-button" id="help" type="button" title="Aide et raccourcis" aria-label="Aide et raccourcis" data-icon="help-circle"></button>
+        <span class="header-divider"></span>
+        <button class="button button-secondary" id="open" type="button" aria-label="Ouvrir un fichier" title="Ouvrir un fichier"><span data-icon="folder-open"></span><span>Ouvrir un fichier</span></button>
+        <button class="button button-secondary" id="save-project" type="button" aria-label="Enregistrer le projet" title="Enregistrer le projet" disabled><span data-icon="save"></span><span>Enregistrer</span></button>
+        <button class="button button-primary" id="export" type="button" aria-label="Exporter" title="Exporter" aria-haspopup="dialog" aria-controls="export-dialog" disabled><span data-icon="download"></span><span>Exporter</span><span class="down-icon" data-icon="chevron-down"></span></button>
+        <input id="files" type="file" accept=".atelierbim,.ifc,.fbx,.3ds,.dwg,.dxf,.skp,.gsm,.rfa,.bim.json,.obj,.mtl,.stl,.glb,.gltf,.bin,.ply,.3mf,.png,.jpg,.jpeg,.webp,.avif,.gif,.bmp,.ktx2,.dds,.tga,.tif,.tiff,.svg" multiple hidden>
+      </div>
+    </header>
+
+    <main class="workspace" id="workspace" data-active-panel="view" tabindex="-1">
+      <nav class="mobile-nav" aria-label="Panneaux">
+        <button type="button" data-panel="structure" aria-controls="structure-panel"><span data-icon="list-tree"></span>Structure</button>
+        <button type="button" data-panel="view" aria-controls="viewport" class="active"><span data-icon="box"></span>Aperçu</button>
+        <button type="button" data-panel="properties" aria-controls="properties-panel"><span data-icon="sliders-horizontal"></span>Propriétés</button>
+      </nav>
+
+      <aside class="panel structure" id="structure-panel" aria-labelledby="structure-title">
+        <div class="panel-heading">
+          <h2 id="structure-title"><span data-icon="list-tree"></span> Structure</h2>
+          <span class="counter" id="part-count">0</span>
+        </div>
+        <div class="search-wrap">
+          <label class="search-label" for="search">Filtrer les éléments</label>
+          <div class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Nom d’un élément" disabled></div>
+        </div>
+        <div class="tree" id="tree" aria-label="Éléments du modèle"><p class="panel-empty">Les éléments du modèle apparaîtront ici.</p></div>
+        <div class="selection-actions" id="selection-actions" hidden>
+          <button type="button" class="button button-secondary" id="inspect-selection"><span data-icon="sliders-horizontal"></span> Propriétés</button>
+          <button type="button" class="button button-secondary" id="frame-selection"><span data-icon="scan"></span> Cadrer</button>
+        </div>
+        <div class="source" id="source" hidden>
+          <h3>Fichier source</h3>
+          <div class="source-card">
+            <span class="source-icon" data-icon="file-box"></span>
+            <span class="source-file"><strong id="source-filename"></strong><small id="source-details"></small></span>
+          </div>
+        </div>
+      </aside>
+
+      <section class="viewport panel" aria-label="Aperçu 3D" id="viewport" data-loaded="false">
+        <div class="viewer-host" id="viewer"></div>
+        <div class="empty-viewport" id="empty-viewport">
+          <div class="empty-content">
+            <span class="empty-icon" data-icon="file-box"></span>
+            <h1>Aucun modèle ouvert</h1>
+            <p>Ouvrez un fichier ou glissez-le ici.</p>
+            <button class="button button-primary" id="open-empty" type="button"><span data-icon="folder-open"></span> Ouvrir un fichier</button>
+            <button class="format-link" id="formats-empty" type="button">Formats pris en charge <span data-icon="chevron-right"></span></button>
+          </div>
+        </div>
+        <div class="drawing" id="drawing" hidden>
+          <div class="drawing-sheet" id="drawing-sheet"><img id="drawing-image" alt="Tracé du plan 2D"></div>
+          <div class="tool-bar drawing-tools" aria-label="Outils du plan">
+            <button type="button" id="drawing-fit" title="Ajuster" aria-label="Ajuster le plan" data-icon="scan"></button>
+            <button type="button" id="drawing-zoom-out" title="Zoom arrière" aria-label="Zoom arrière" data-icon="minus"></button>
+            <button type="button" id="drawing-zoom-in" title="Zoom avant" aria-label="Zoom avant" data-icon="plus"></button>
+          </div>
+        </div>
+        <div class="viewport-title">
+          <h1 id="viewport-title"></h1>
+          <p id="viewport-overline" hidden>Plan 2D</p>
+        </div>
+        <div class="camera">
+          <button id="camera-mode" type="button" class="camera-mode" aria-expanded="false" aria-controls="camera-menu"><span data-icon="focus"></span><span id="camera-label">Perspective</span><span data-icon="chevron-down"></span></button>
+          <div class="camera-menu" id="camera-menu" hidden>
+            <button type="button" data-view="iso">Perspective</button>
+            <button type="button" data-view="front">Avant</button>
+            <button type="button" data-view="back">Arrière</button>
+            <button type="button" data-view="left">Gauche</button>
+            <button type="button" data-view="right">Droite</button>
+            <button type="button" data-view="top">Dessus</button>
+          </div>
+          <div class="view-cube" aria-label="Orienter la caméra">
+            <button class="cube-top" type="button" data-view="top" aria-label="Vue de dessus" title="Dessus">HAUT</button>
+            <button class="cube-front" type="button" data-view="front" aria-label="Vue de face" title="Avant">AVANT</button>
+            <button class="cube-right" type="button" data-view="right" aria-label="Vue de droite" title="Droite">D.</button>
+          </div>
+        </div>
+        <div class="axes" aria-hidden="true">
+          <svg width="49" height="47" viewBox="0 0 49 47" aria-hidden="true">
+            <path d="M22 26V8" stroke="var(--axis-z)"/><path d="m22 26 18 7" stroke="var(--axis-x)"/><path d="m22 26-12 13" stroke="var(--axis-y)"/>
+            <circle cx="22" cy="26" r="2.4" fill="var(--soft)"/>
+            <text x="19" y="7" fill="var(--axis-z)">Z</text><text x="41" y="38" fill="var(--axis-x)">X</text><text x="4" y="45" fill="var(--axis-y)">Y</text>
+          </svg>
+        </div>
+        <div class="viewer-controls">
+          <div class="section-control" id="section-control" hidden>
+            <label for="section-depth">Hauteur de coupe</label>
+            <input type="range" id="section-depth" min="0" max="100" value="60">
+            <output id="section-value" for="section-depth">60 %</output>
+          </div>
+          <div class="tool-bar" aria-label="Outils de l’aperçu">
+            <button type="button" id="fit" title="Cadrer le modèle (F)" aria-label="Cadrer le modèle" data-icon="scan"></button>
+            <button type="button" id="grid" title="Afficher la grille (G)" aria-label="Afficher la grille" aria-pressed="true" data-icon="grid-2x2"></button>
+            <button type="button" id="edges" title="Afficher les arêtes" aria-label="Afficher les arêtes" aria-pressed="false" data-icon="boxes"></button>
+            <button type="button" id="section" title="Coupe horizontale" aria-label="Coupe horizontale" aria-pressed="false" data-icon="scissors-line-dashed"></button>
+            <span class="tool-divider"></span>
+            <button type="button" id="capture" title="Capturer la vue" aria-label="Capturer la vue" data-icon="camera"></button>
+          </div>
+          <p class="viewer-hint"><span class="mouse-hint">Glisser pour orbiter · Molette pour zoomer</span><span class="touch-hint">Glisser pour orbiter · Pincer pour zoomer</span></p>
+        </div>
+        <div class="drop-overlay" id="drop-overlay" hidden><span data-icon="upload"></span><strong>Déposez votre modèle 3D</strong><small>Déposez aussi les fichiers associés, comme le MTL pour un OBJ.</small></div>
+        <div class="viewer-error" id="viewer-error" hidden></div>
+      </section>
+
+      <aside class="panel properties" id="properties-panel" aria-labelledby="properties-title">
+        <div class="panel-heading">
+          <h2 id="properties-title"><span data-icon="sliders-horizontal"></span> Propriétés BIM</h2>
+        </div>
+        <div class="tabs" id="property-tabs" hidden role="tablist" aria-label="Portée des propriétés">
+          <button type="button" role="tab" id="object-tab" aria-controls="object-fields" aria-selected="true"><span data-icon="box"></span> Objet</button>
+          <button type="button" role="tab" id="product-tab" aria-controls="product-fields" aria-selected="false" tabindex="-1"><span data-icon="tag"></span> Produit</button>
+          <button type="button" role="tab" id="project-tab" aria-controls="project-fields" aria-selected="false" tabindex="-1"><span data-icon="layers"></span> Projet</button>
+        </div>
+        <div class="property-scroll" id="object-fields" hidden role="tabpanel" aria-labelledby="object-tab">
+          <div id="object-empty" class="object-empty" hidden>Sélectionnez un élément dans la structure ou dans l’aperçu.</div>
+          <div id="object-form">
+            <div class="selected-card">
+              <span class="selected-icon" data-icon="box"></span>
+              <span><strong id="selected-name"></strong><small id="selected-class"></small></span>
+            </div>
+            <section class="form-section">
+              <h3>Identification</h3>
+              <label>Nom de l’objet<input id="part-name" maxlength="255"></label>
+              <label>Classe IFC<select id="ifc-class"></select></label>
+              <label>Description<textarea id="part-description" rows="2" maxlength="1000" placeholder="Ajouter une description"></textarea></label>
+            </section>
+            <section class="form-section">
+              <h3>Informations produit</h3>
+              <label>Fabricant<input id="part-manufacturer" maxlength="255" placeholder="Ex. Atelier Martin"></label>
+              <label>Référence<input id="part-reference" maxlength="255" placeholder="Ex. V-320"></label>
+            </section>
+            <section class="form-section custom-section">
+              <h3>Propriétés personnalisées</h3>
+              <div id="custom-properties"></div>
+              <button type="button" class="add-property" id="add-property"><span data-icon="plus"></span> Ajouter une propriété</button>
+            </section>
+          </div>
+        </div>
+        <div class="property-scroll" id="product-fields" role="tabpanel" aria-labelledby="product-tab" hidden>
+          <div id="product-empty" class="object-empty" hidden>Sélectionnez un élément pour consulter sa fiche produit.</div>
+          <div id="product-form">
+            <div class="selected-card">
+              <span class="selected-icon" data-icon="tag"></span>
+              <span><strong id="product-name"></strong><small id="product-manufacturer"></small></span>
+            </div>
+            <p class="catalogue-note" id="product-catalogue" hidden>Champs complétés à partir de la <a id="catalogue-link" target="_blank" rel="noopener noreferrer">fiche BIMobject</a>.</p>
+            <div id="product-groups"></div>
+          </div>
+        </div>
+        <div class="property-scroll" id="project-fields" role="tabpanel" aria-labelledby="project-tab" hidden>
+          <section class="form-section project-section">
+            <h3>Identification du projet</h3>
+            <label>Nom du projet<input id="project-name" maxlength="255"></label>
+            <label>Auteur<input id="project-author" maxlength="255" placeholder="Nom ou société"></label>
+            <label>Description<textarea id="project-description" rows="2" maxlength="1000" placeholder="Ajouter une description"></textarea></label>
+          </section>
+          <section class="form-section">
+            <h3>Structure IFC</h3>
+            <label>Site<input id="site-name" maxlength="255"></label>
+            <label>Bâtiment<input id="building-name" maxlength="255"></label>
+            <label>Niveau<input id="storey-name" maxlength="255"></label>
+          </section>
+          <section class="form-section">
+            <h3>Géométrie</h3>
+            <label>Unité source<select id="project-unit">
+              <option value="m">Mètres (m)</option><option value="cm">Centimètres (cm)</option><option value="mm">Millimètres (mm)</option><option value="in">Pouces (in)</option><option value="ft">Pieds (ft)</option>
+            </select></label>
+            <label id="axis-field">Axe vertical<select id="project-axis">
+              <option value="default">Y</option><option value="z">Z</option>
+            </select></label>
+            <p class="field-hint" id="model-dimensions"></p>
+          </section>
+        </div>
+        <p class="panel-empty" id="properties-empty">Ouvrez un fichier pour consulter ses propriétés.</p>
+      </aside>
+    </main>
+
+    <footer class="status-bar" aria-label="État du modèle">
+      <div class="status-items">
+        <span class="status-ready" id="status-ready" role="status">Prêt</span>
+        <span class="status-divider"></span>
+        <span id="status-parts">Aucun modèle</span>
+        <span class="status-divider status-measure" hidden></span>
+        <span class="status-measure" id="status-triangles" hidden></span>
+        <span class="status-divider status-optional status-measure" hidden></span>
+        <span class="status-optional status-measure" id="status-unit" hidden></span>
+      </div>
+      <span class="local-status"><span data-icon="shield-check"></span> Traitement local</span>
+    </footer>
+  </div>
+
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <div class="dialog-heading">
+      <div><h2 id="export-title">Exporter le modèle</h2><p id="export-filename"></p></div>
+      <button class="icon-button" type="button" data-close="export-dialog" aria-label="Fermer" data-icon="x"></button>
+    </div>
+    <div class="export-options" id="export-options"></div>
+    <p id="export-feedback" class="dialog-feedback" role="status" tabindex="-1" hidden></p>
+  </dialog>
+
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="dialog-heading">
+      <div><h2 id="help-title">Utiliser Atelier BIM</h2><p>Import, navigation et export</p></div>
+      <button class="icon-button" type="button" data-close="help-dialog" aria-label="Fermer" data-icon="x"></button>
+    </div>
+    <div class="help-content">
+      <p>Ouvrez un fichier ou déposez-le dans l’aperçu. Sélectionnez ensemble le modèle et ses ressources associées, comme le MTL d’un OBJ ou le BIN d’un glTF.</p>
+      <dl><div><dt>Orbite</dt><dd>Clic gauche + glisser</dd></div><div><dt>Déplacer</dt><dd>Clic droit + glisser</dd></div><div><dt>Zoom</dt><dd>Molette ou pincement</dd></div><div><dt>Cadrer le modèle</dt><dd><kbd>F</kbd></dd></div><div><dt>Afficher la grille</dt><dd><kbd>G</kbd></dd></div></dl>
+      <p><strong>Enregistrer</strong> télécharge un fichier <code>.atelierbim</code> avec le modèle source, ses fichiers associés et vos réglages. Rouvrez-le avec <strong>Ouvrir un fichier</strong>.</p>
+      <p>Dans <strong>Projet</strong>, vérifiez l’unité source. Dans <strong>Objet</strong>, attribuez une classe IFC. L’onglet <strong>Produit</strong> regroupe les caractéristiques, liens, matériaux et classifications.</p>
+      <p>Pour un maillage OBJ ou PLY, vous pouvez corriger l’axe vertical dans <strong>Projet</strong>.</p>
+      <button class="format-link" id="formats-help" type="button">Voir les formats pris en charge <span data-icon="chevron-right"></span></button>
+    </div>
+  </dialog>
+  <dialog id="formats-dialog" aria-labelledby="formats-title">
+    <div class="dialog-heading">
+      <div><h2 id="formats-title">Formats de fichiers</h2><p id="format-message">Choisissez un modèle et ses fichiers associés.</p></div>
+      <button class="icon-button" type="button" data-close="formats-dialog" aria-label="Fermer" data-icon="x"></button>
+    </div>
+    <div class="help-content format-help" id="format-help"></div>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden><span id="toast-icon"></span><span id="toast-text"></span><button id="toast-close" class="icon-button" type="button" aria-label="Fermer la notification" data-icon="x"></button></div>
+  <!-- APP_SCRIPT -->
+</body>
+</html>
