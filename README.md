@@ -2,6 +2,8 @@
 
 Ouvrez `Atelier-BIM.html` dans un navigateur récent. L’application démarre vide de tout projet 3D et elle traite les fichiers de votre ordinateur et initialise la visionneuse 3D uniquement après l’ouverture d’un modèle. WebGL 2 est nécessaire pour l’aperçu 3D.
 
+![La turbine de démonstration dans la visionneuse 3D d’Atelier-BIM](docs/screenshot.webp)
+
 ## Ouvrir un fichier
 
 | Entrée | Comment l’ouvrir |
